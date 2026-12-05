@@ -113,6 +113,21 @@ again. A confirmed exit or disappearance allows AIO to reclaim or create a
 sandbox. A late release from the old client affects only that instance, even
 when the replacement has the same sandbox ID.
 
+When invoking an agent graph directly, pass a mutable context with the thread
+ID to enable eager acquisition. With a missing or read-only context, the first
+tool that uses AIO acquires the client for that graph invocation. It stays
+available while the model decides which tool to call next, even when another
+thread requests a sandbox. Tools can use files under `/tmp` across calls, and
+the model can view images stored only in the remote sandbox. When thread data
+is unmounted, oversized tool output is saved in the thread's sandbox so that
+`read_file` can open the advertised path.
+
+Each tool keeps its own lease through output processing. Cancelling a tool
+signals its own managed shell commands and waits for any synchronous worker
+using the sandbox to exit. When the graph finishes or its stream is closed,
+the last owner returns the client to the warm pool. A run that only restores a
+sandbox ID from a checkpoint leaves the active client alone.
+
 On Apple Container, `--name` also sets the runtime ID. DeerFlow writes a fresh
 `deerflow.generation` label on each launch. After a connection failure, it checks
 that the same labelled instance owns the published API port before and after the
@@ -454,6 +469,8 @@ DeerFlow doesn't just *talk* about doing things. It has its own computer.
 Each task gets its own execution environment with a full filesystem view — skills, workspace, uploads, outputs. The agent reads, writes, and edits files. It can view images and, when configured safely, execute shell commands.
 
 The read-before-write gate ties each read mark to that `read_file` call's result, including custom tools returning multi-message `Command` updates. An unrelated result cannot authorize a write after a failed read or hide a successful read.
+
+`write_file` and `str_replace` reject a standalone elision placeholder as new content. The read-before-write gate rejects a placeholder in `str_replace`'s `new_str` before opening the target file. To remove a placeholder already saved in a file, read the file and use the stored text as `str_replace`'s `old_str`.
 
 Deeply nested JSON returned by tools, including `read_file`, keeps its original content when result analysis reaches the JSON parser's depth limit. Explicit tool failures remain errors with an unknown category when depth prevents analysis.
 Tool-call arguments and clarification options nested past the JSON parser's recursion limit are treated as unusable opaque values instead of aborting the run.
